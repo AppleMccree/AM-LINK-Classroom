@@ -1,0 +1,15 @@
+import {formatTime} from './core.mjs';
+export function membraneRadius(body,angle){
+ const rotation=body.shapeAngle||0,sx=1+(body.stretch||0),sy=1/sx,relative=angle-rotation;
+ const dx=Math.cos(relative)/sx,dy=Math.sin(relative)/sy;
+ const wave=body.wave||0,qx=(dx*Math.cos(rotation)-dy*Math.sin(rotation))/(1+wave*.035),qy=(dx*Math.sin(rotation)+dy*Math.cos(rotation))/(1-wave*.035),localAngle=Math.atan2(qy,qx);
+ return body.r*(1+wave*.055*Math.sin(localAngle*3+(body.phase||0)))/Math.hypot(qx,qy);
+}
+export function inflationRadius(start,end,arrived,total){const t=Math.max(0,Math.min(1,total>0?arrived/total:0));return Math.sqrt(start*start+(end*end-start*start)*t);}
+export function bridgeProgress(elapsedMs,deltaMs,ready,reduced=false){if(reduced)return 1;return Math.max(0,Math.min(1,(elapsedMs+(ready?deltaMs:0))/1200));}
+export function streamRoute(origin,target){const dx=target.x-origin.x,dy=target.y-origin.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;const bend=Math.min(45,d*.12)*(dy>=0?1:-1);return {start:{...origin},c1:{x:origin.x+dx*.3-uy*bend,y:origin.y+dy*.3+ux*bend},c2:{x:target.x-ux*(target.r+d*.24)-uy*bend*.5,y:target.y-uy*(target.r+d*.24)+ux*bend*.5},end:{x:target.x-ux*target.r,y:target.y-uy*target.r}};}
+export function routePoint(route,t){const q=Math.max(0,Math.min(1,t)),u=1-q;return {x:u**3*route.start.x+3*u*u*q*route.c1.x+3*u*q*q*route.c2.x+q**3*route.end.x,y:u**3*route.start.y+3*u*u*q*route.c1.y+3*u*q*q*route.c2.y+q**3*route.end.y};}
+export function cellBridge(a,b){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d,nx=-uy,ny=ux;const angle=Math.min(.42,Math.max(.16,(a.r+b.r)/d*.34));const side=(c,sign,facing)=>({x:c.x+facing*ux*c.r*Math.cos(angle)+sign*nx*c.r*Math.sin(angle),y:c.y+facing*uy*c.r*Math.cos(angle)+sign*ny*c.r*Math.sin(angle)});const aTop=side(a,1,1),aBottom=side(a,-1,1),bTop=side(b,1,-1),bBottom=side(b,-1,-1);const waist=Math.max(1.7,Math.min(5,(a.r+b.r)*.035)),mid={x:(aTop.x+bTop.x)/2,y:(aTop.y+bTop.y)/2};const mt={x:mid.x+nx*waist,y:mid.y+ny*waist},mb={x:mid.x-nx*waist,y:mid.y-ny*waist};const p=o=>`${o.x},${o.y}`;
+ return {aTop,bTop,d:`M${p(aTop)} C${aTop.x+ux*d*.2},${aTop.y+uy*d*.2} ${mt.x-ux*d*.14},${mt.y-uy*d*.14} ${p(mt)} C${mt.x+ux*d*.14},${mt.y+uy*d*.14} ${bTop.x-ux*d*.2},${bTop.y-uy*d*.2} ${p(bTop)} L${p(bBottom)} C${bBottom.x-ux*d*.2},${bBottom.y-uy*d*.2} ${mb.x+ux*d*.14},${mb.y+uy*d*.14} ${p(mb)} C${mb.x-ux*d*.14},${mb.y-uy*d*.14} ${aBottom.x+ux*d*.2},${aBottom.y+uy*d*.2} ${p(aBottom)} Z`};
+}
+export function focusItems(graph,id,segments=[]){const node=graph.nodes.find(n=>n.id===id);if(!node)return [];const childIds=new Set(graph.edges.filter(e=>e.sourceId===id&&e.relation==='parent-child').map(e=>e.targetId));const children=graph.nodes.filter(n=>n.id!==id&&(n.parentId===id||childIds.has(n.id)));if(children.length)return children.map(n=>({kind:'concept',nodeId:n.id,label:n.label,durationMs:n.explainedDurationMs??0,importance:n.importance??.5}));return segments.filter(s=>node.segmentIds.includes(s.id)).map(s=>({kind:'evidence',segmentId:s.id,label:`${formatTime(s.startMs)}–${formatTime(s.endMs)}`,timeMs:s.endMs,text:s.text,durationMs:s.endMs-s.startMs}));}
