@@ -1,0 +1,39 @@
+import {validateDiagram,prepareDiagram} from './diagram.mjs';
+const fail=message=>{throw Error(message||'课堂记录格式不正确');};
+const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
+const str=(x,max=16000,empty=true)=>typeof x==='string'&&x.length<=max&&(empty||x.trim());
+const id=x=>str(x,120,false)&&/^[a-zA-Z0-9:_-]+$/.test(x);
+const time=(x,max)=>Number.isFinite(x)&&x>=0&&x<=max;
+const list=(x,max)=>Array.isArray(x)&&x.length<=max;
+const image=x=>x===undefined||str(x,2800000)&&/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(x);
+const pick=(x,keys)=>Object.fromEntries(keys.filter(k=>x[k]!==undefined).map(k=>[k,structuredClone(x[k])]));
+export function validateSession(input){
+ if(!obj(input)||input.version!==1||!str(input.name,200,false)||!time(input.durationMs,43200000)||input.durationMs===0||![30000,60000,90000].includes(input.windowMs))fail('记录时长或课堂信息不正确（最长12小时）');
+ const duration=input.durationMs;
+ if(!list(input.segments,5000)||!input.segments.length||!list(input.events,20000)||!list(input.processed,1500)||!list(input.slides,20000))fail('课堂记录太大或数据不完整');
+ const segments=new Map();let previous=-1;
+ for(const s of input.segments){if(!obj(s)||!id(s.id)||segments.has(s.id)||!str(s.text,2000000,false)||!time(s.startMs,duration)||!time(s.endMs,duration)||s.endMs<=s.startMs||s.startMs<previous||!image(s.slideImageUrl))fail('转录时间、编号或图片格式不正确');for(const key of ['translation','transcriptEN'])if(s[key]!==undefined&&!str(s[key],2000000))fail();if(s.keyExamples!==undefined&&(!list(s.keyExamples,30)||s.keyExamples.some(x=>!str(x,1000,false))))fail();segments.set(s.id,pick(s,['id','text','startMs','endMs','translation','transcriptEN','keyExamples','slideImageUrl','slidePage','slideRevision']));previous=s.startMs;}
+ const slides=new Map();for(const s of input.slides){if(!obj(s)||!Number.isInteger(s.number)||s.number<1||s.number>1000000||slides.has(s.number)||!str(s.text,6000000)||!image(s.imageUrl))fail('课件页码或内容格式不正确');slides.set(s.number,pick(s,['number','text','imageUrl']));}
+ const evidence=(ids,at=duration,empty=false)=>list(ids,5000)&&(empty||ids.length>0)&&ids.every(key=>segments.has(key)&&segments.get(key).endMs<=at);
+ const nodes=new Map(),events=[];
+ for(const e of input.events){const p=e?.payload;if(!obj(e)||!time(e.availableAtMs,duration)||!obj(p)||!id(p.id)||!['NODE_CREATED','NODE_GROWN','NODE_UPDATED','EDGE_CREATED'].includes(e.kind))fail('知识事件格式不正确');if(e.evidenceSegmentIds!==undefined&&!evidence(e.evidenceSegmentIds,e.availableAtMs,true))fail('知识事件引用了不存在或未来的转录');let payload;
+  if(e.kind==='EDGE_CREATED'){if(!id(p.sourceId)||!id(p.targetId)||p.sourceId===p.targetId||!['related','parent-child'].includes(p.relation)||p.evidenceSegmentIds!==undefined&&!evidence(p.evidenceSegmentIds,e.availableAtMs,true))fail('知识关系格式不正确');payload=pick(p,['id','sourceId','targetId','relation','evidenceSegmentIds']);}
+  else{if(!str(p.label,120,false)||!evidence(p.segmentIds,e.availableAtMs)||!time(p.firstSeenMs,e.availableAtMs)||!time(p.explainedDurationMs,duration)||!Number.isInteger(p.index)||p.index<0||p.index>5000||p.parentId!=null&&(!id(p.parentId)||p.parentId===p.id))fail('知识点内容或出处不正确');if(p.stageEndMs!==undefined&&(!time(p.stageEndMs,e.availableAtMs)||p.stageEndMs%600000!==0))fail('阶段时间无效');if(p.level!==undefined&&!['topic','concept'].includes(p.level))fail();for(const key of ['importance','knowledgeVolume'])if(p[key]!==undefined&&(!Number.isFinite(p[key])||p[key]<0||p[key]>1))fail();for(const key of ['explanation','importanceReason','slideExplanation'])if(p[key]!==undefined&&!str(p[key],16000))fail();if(p.aliases!==undefined&&(!list(p.aliases,20000)||p.aliases.some(x=>!str(x,120,false))))fail();if(p.slideNumbers!==undefined&&(!list(p.slideNumbers,20000)||p.slideNumbers.some(n=>!Number.isInteger(n)||!slides.has(n))))fail('知识点引用了不存在的课件');if(p.keyExamples!==undefined&&(!list(p.keyExamples,30000)||p.keyExamples.some(x=>!obj(x)||!p.segmentIds.includes(x.segmentId)||!str(x.text,1000,false))))fail();if(p.position!==undefined&&(!obj(p.position)||!Number.isFinite(p.position.x)||!Number.isFinite(p.position.y)||Math.abs(p.position.x)>100000||Math.abs(p.position.y)>100000))fail();payload=pick(p,['id','label','parentId','level','index','aliases','segmentIds','firstSeenMs','availableAtMs','lastSeenMs','incrementalBubble','stageEndMs','explanation','explainedDurationMs','importance','importanceReason','importanceSource','knowledgeVolume','keyExamples','slideNumbers','slideExplanation','position']);nodes.set(p.id,payload);}
+  events.push({id:id(e.id)?e.id:'import-event-'+events.length,kind:e.kind,availableAtMs:e.availableAtMs,payload,evidenceSegmentIds:e.evidenceSegmentIds||[]});
+ }
+ if(nodes.size>500)fail('知识点超过500个，请拆分课堂记录');
+ for(const n of nodes.values()){const seen=new Set([n.id]);let p=n.parentId;while(p){if(!nodes.has(p)||seen.has(p))fail('知识点父子关系存在循环或缺失');seen.add(p);p=nodes.get(p).parentId;}}
+ for(const e of events)if(e.kind==='EDGE_CREATED'&&(!nodes.has(e.payload.sourceId)||!nodes.has(e.payload.targetId)))fail('知识关系引用了不存在的概念');
+ if(input.processed.some(x=>!time(x,duration)||x===0))fail('处理批次时间不正确');
+ const edits=input.edits||[];if(!list(edits,5000))fail('编辑记录过多');const editedIds=new Set(nodes.keys());for(const e of edits){if(!obj(e)||!time(e.timestamp,duration/1000)||!['SPLIT_SATELLITE','MERGE_NODES','CREATE_SYNONYM_DEMO','DENSITY_OVERRIDE','BURST_DETAILS'].includes(e.type)||e.targetNodeId!==undefined&&!id(e.targetNodeId))fail('编辑记录格式不正确');if(e.type==='DENSITY_OVERRIDE'&&(!Number.isFinite(e.value)||e.value<0||e.value>1))fail();if(['SPLIT_SATELLITE','CREATE_SYNONYM_DEMO'].includes(e.type)){if(!id(e.id)||editedIds.has(e.id))fail('编辑编号重复');editedIds.add(e.id);}if(e.type==='SPLIT_SATELLITE'&&!str(e.detail,1000,false))fail();if(e.type==='MERGE_NODES'&&!id(e.secondaryNodeId))fail();}
+ const diagrams=[];for(const entry of (Array.isArray(input.diagrams)?input.diagrams:[]).slice(-16)){try{if(!str(entry.key,500000)||!entry.key.startsWith('diagram-v1:'))continue;const p=JSON.parse(entry.key.slice(11));if(p.segments.some(s=>!segments.has(s.id)||segments.get(s.id).text!==s.text||segments.get(s.id).endMs!==s.endMs))continue;const payload=prepareDiagram({...p,endMs:duration});diagrams.push({key:entry.key,data:validateDiagram(entry.data,payload)});}catch{}}
+ let summary;
+ if(obj(input.summary)&&Array.isArray(input.summary.events)){
+  try{
+   const checked=validateSession({...input,summary:undefined,events:input.summary.events,edits:[],metrics:[],diagrams:[]});
+   summary={events:checked.events,endMs:duration,createdAt:Number.isFinite(input.summary.createdAt)?input.summary.createdAt:Date.now(),
+    revision:str(input.summary.revision,128)?input.summary.revision:undefined};
+  }catch{}
+ }
+ return {summary,liveRoomCode:/^\d{6}$/.test(input.liveRoomCode||'')?input.liveRoomCode:undefined,version:1,id:id(input.id)?input.id:crypto.randomUUID(),name:input.name,createdAt:time(input.createdAt,Date.now()+86400000)?input.createdAt:Date.now(),durationMs:duration,windowMs:input.windowMs,segments:[...segments.values()],slides:[...slides.values()],events,processed:[...new Set(input.processed)].sort((a,b)=>a-b),time:time(input.time,duration)?input.time:0,edits:edits.map(e=>pick(e,['type','timestamp','id','targetNodeId','secondaryNodeId','detail','value','payloadSummary'])),diagrams,mock:input.mock===true,professorPreset:input.professorPreset===true,sourceMode:'replay',sharedKnowledge:input.sharedKnowledge===true,warnings:(Array.isArray(input.warnings)?input.warnings:[]).filter(x=>str(x,2000)).slice(0,100),metrics:(Array.isArray(input.metrics)?input.metrics:[]).filter(x=>obj(x)&&time(x.endMs,duration)&&time(x.latencyMs,3600000)&&Number.isInteger(x.eventCount)&&x.eventCount>=0&&x.eventCount<=20000).slice(0,1500).map(x=>pick(x,['endMs','latencyMs','eventCount'])),pptName:str(input.pptName,200)?input.pptName:''};
+}

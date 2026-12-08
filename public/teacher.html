@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AM-LINK 教师端</title>
+<style>
+:root{color-scheme:dark;font:16px/1.6 system-ui,sans-serif;background:#101112;color:#ece9df}
+body{margin:auto;max-width:850px;padding:24px}
+header, .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #433c29;padding-bottom:14px}
+a{color:#e1bf61}h1{margin:28px 0 8px;font-size:2rem}p{color:#bcb6a7}
+section{background:#18191b;border:1px solid #433c29;border-radius:12px;padding:20px;margin-top:16px}
+button,input,select{font:inherit;color:inherit;background:#212225;border:1px solid #625637;border-radius:8px;padding:8px 12px}
+textarea{width:min(100%,34rem);box-sizing:border-box;background:#212225;color:inherit}input[type=checkbox]{width:auto}fieldset,details{margin:12px 0}input{box-sizing:border-box;width:min(100%,26rem)}label{display:block;margin-bottom:10px}
+[hidden]{display:none!important}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}#start{background:#e0bd5c;color:#17130a}
+#status{min-height:1.6em}#transcript{padding-left:1.5rem;max-height:50vh;overflow:auto}time{color:#e1bf61;margin-right:.75em;font-variant-numeric:tabular-nums}
+header strong{color:#e1bf61}header a{text-decoration:none}h1{font-size:1.55rem}
+section{background:#151618;border-color:#303031}h2{font-size:1rem;margin:0 0 .55rem}
+.capture-panel{background:#0c0d0e;display:grid;gap:12px}
+.capture-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.capture-stats div,.signal,.recent{border-radius:10px;background:#17181a;padding:10px 12px}
+.capture-stats div{text-align:center;display:flex;flex-direction:column-reverse}
+.capture-stats dt{font-size:.75rem;color:#aaa597}
+.capture-stats dd{margin:0;color:#e9d99e;font-size:.9rem;font-variant-numeric:tabular-nums}
+.signal-head,.recent-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.signal-head label{margin:0}.signal-head output,.recent-head time{color:#bcb6a7;font-size:.8rem;margin:0}
+#waveform{display:grid;grid-template-columns:repeat(40,minmax(0,1fr));gap:3px;height:64px;align-items:center}
+#waveform span{height:var(--height,3px);background:#dfbf62;opacity:var(--ink,.26);border-radius:4px}
+#volume{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.recent p{margin:0;overflow-wrap:anywhere;color:inherit}.recent #draft{color:#d8c58e}.recent #draft:not(:empty){margin-top:.4rem}
+#status,#room{margin:0;min-height:0;font-size:.9rem}p:empty{display:none}
+.settings>summary{cursor:pointer;font-weight:600}.settings label{margin:10px 0 4px}
+fieldset{border:1px solid #39362e;border-radius:9px;min-width:0}
+.capture-panel details{margin:0}.capture-panel summary{cursor:pointer;color:#bcb6a7}
+@media(max-width:480px){body{padding:12px}section{padding:12px}#waveform{gap:2px}.capture-stats div{padding:7px 3px}}
+</style>
+<script src="/teacher.mjs" type="module"></script>
+</head>
+<body>
+<header><strong>AM-LINK · 教师端</strong><div class="actions"><a href="/">打开学生端 ↗</a><select id="uiLanguage" aria-label="界面语言 / Language"><option value="zh-CN">中文</option><option value="ja-JP">日本語</option><option value="en">English</option></select></div></header>
+<main>
+<h1>课堂转录</h1>
+
+<section class="capture-panel" aria-label="课堂转录">
+<dl class="capture-stats">
+<div><dt data-i18n>采集时长</dt><dd id="captureDuration">00:00:00</dd></div>
+<div><dt data-i18n>语音识别</dt><dd id="asrState">—</dd></div>
+<div><dt data-i18n>课堂同步</dt><dd id="syncState">—</dd></div>
+</dl>
+<div class="signal">
+<div class="signal-head"><label for="volume">麦克风音量</label><output id="levelReadout" aria-hidden="true">—</output></div>
+<meter id="volume" min="0" max="1" value="0"></meter>
+<div id="waveform" aria-hidden="true"></div>
+</div>
+<div class="recent">
+<div class="recent-head"><h2 data-i18n>最近转录</h2><time id="recentTime"></time></div>
+<p id="recentText" data-i18n>暂无字幕</p><p id="draft"></p>
+</div>
+<div class="actions"><button id="start" type="button" disabled>开始课堂</button><button id="pause" type="button" disabled>暂停</button><button id="resume" type="button" disabled>继续或重连</button><button id="stop" type="button" disabled>结束课堂</button><button id="export" type="button" disabled>导出转录 MD</button></div>
+<p id="status" role="status">准备就绪</p>
+<p id="room" role="status"></p><div id="joinActions" class="actions" hidden><a id="joinLink" target="_blank" rel="noopener">打开学生课堂</a><button id="copyJoin" type="button">复制加入链接</button><span id="copyResult" role="status"></span></div>
+<div id="liveSlide" hidden><label for="slidePage">当前 PPT 页码</label><select id="slidePage" disabled></select></div>
+<details><summary id="transcriptTitle">课堂字幕</summary><ol id="transcript"></ol></details>
+</section>
+<section aria-label="录制设置"><details class="settings" id="captureSettings" open><summary data-i18n>采集设置</summary>
+<label for="lesson">课程名称</label><input id="lesson" maxlength="100" placeholder="未命名课堂">
+<label for="language">授课语言</label>
+<select id="language"><option value="zh-CN">普通话</option><option value="en-US">英语</option><option value="ja-JP">日语</option></select>
+<label for="slides">上传本节课课件（可选，PPTX）</label>
+<input id="slides" type="file" accept=".pptx">
+<p id="slideStatus" role="status"></p>
+<label for="teacherKey" id="teacherKeyLabel" hidden>教师密钥</label><input id="teacherKey" type="password" autocomplete="off" hidden>
+<fieldset>
+<legend>AI 语音识别</legend>
+<div id="manualAsr" hidden>
+<label for="asrKey">教师端千问 API Key</label><input id="asrKey" type="password" autocomplete="off" spellcheck="false">
+<label for="asrWorkspace">新加坡百炼业务空间 ID</label><input id="asrWorkspace" autocomplete="off" spellcheck="false" placeholder="ws-…">
+<p><code>qwen-audio-3.1-asr-flash-streaming</code></p>
+<p>知识提取使用 <code>qwen3.8-flash</code>，共用上方教师配置，学生无需填写 API。</p>
+</div>
+<p id="aiStatus" role="status"></p>
+<button id="aiTest" type="button" disabled>测试 AI 连接</button>
+<p id="aiTestResult" role="status"></p>
+<label for="microphone">麦克风</label><select id="microphone"><option value="">默认设备</option></select>
+<button id="micTest" type="button">测试麦克风</button>
+</fieldset>
+<fieldset>
+<legend>PPT 术语增强</legend>
+<label><input id="enhance" type="checkbox" checked> <span data-i18n>启用 PPT 术语增强</span></label>
+<label for="enhanceMode">增强方式</label><select id="enhanceMode"><option value="hotwords">热词</option><option value="context">上下文</option></select>
+<button id="extractTerms" type="button" disabled>提取 PPT 术语</button>
+<label for="terms">术语（每行一项）</label><textarea id="terms" rows="5" maxlength="2200"></textarea>
+<p id="enhanceStatus" role="status"></p>
+</fieldset>
+<details><summary data-i18n>语音增强 A/B 测试</summary><p data-i18n>PCM WAV · 16 kHz · 单声道 · ≤ 30 秒</p>
+<label for="abAudio">对照录音</label><input id="abAudio" type="file" accept=".wav,audio/wav">
+<button id="abTest" type="button" disabled>运行 A/B 测试</button>
+<button id="abSave" type="button" disabled>保存 A/B 识别结果</button>
+<p id="abStatus" role="status"></p></details>
+</details></section>
+</main>
+</body>
+</html>
